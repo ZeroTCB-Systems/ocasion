@@ -1,0 +1,1 @@
+sent 59 bytes to 127.0.0.1:9001: 'hello ocasion - real rx frame from the host (slirp hostfwd)'

@@ -1,0 +1,136 @@
+Ocasion Microkit port - release/benchmark config audit (2026-12-24)
+====================================================================
+
+1. Build matrix (SDK 2.4.0, qemu_virt_aarch64, ARM GNU 13.3.Rel1)
+
+  make MICROKIT_CONFIG=debug       BUILD_DIR=build           -> ocasion.img
+  make MICROKIT_CONFIG=release     BUILD_DIR=build-release   -> ocasion.img
+  make MICROKIT_CONFIG=benchmark   BUILD_DIR=build-benchmark -> ocasion.img
+
+  All three assemble with the same ocasion.system and the same PD sources;
+  the only source-level config dependence is the sDDF driver debug macros
+  (Makefile gates SDDF_DEBUG_FLAGS on the debug config).
+
+2. Size audit (as built; -g kept uniform so the deltas are pure config effect)
+
+  config           ocasion.img   PD ELF total    delta(img)
+  build (debug)       3870664        2345464           -
+  build-release       3691876        2181160      -178788 (-4.6%)
+  build-benchmark     3692216        2184016         +340 vs release
+
+  The release delta is loader/kernel/PD debug payload leaving the image;
+  benchmark adds ~340 B of seL4 benchmark hooks back on top of release.
+
+3. Console output matrix - THE REAL FINDING
+
+  debug:    seL4 loader banner (LDR|INFO lines) + kernel boot output +
+            sDDF driver debug (VIRTIO_*_* feature dumps, transport trace) +
+            the PD audit trail ([ts][pd] oc_log lines).
+  release:  NOTHING. Zero serial output.
+  benchmark: NOTHING. Zero serial output.
+
+  Root cause (verified in-tree): oc_log()/oc_dbg_puts()/mk_libc's fail-closed
+  stderr path all end in microkit_dbg_puts(), which in libmicrokit is
+  seL4_DebugPutString - a kernel DEBUG-build syscall. Release and benchmark
+  kernels compile it out, so the entire PD console (including the product's
+  audit transcript) is silent, exactly like the loader/kernel output it
+  shares the console with. "Debug prints gone" therefore also means the
+  audit trail is gone from the console in non-debug configs.
+
+  Consequence for fail-closed behavior: a vault entropy failure in a release
+  image still halts the PD before any key exists, but it cannot announce
+  itself on the serial line. Detection in release config = no boot progress
+  + no demo traffic (or a future serial plane, see below).
+
+4. Liveness proof without console (boot-qemu-aarch64-{release,benchmark}.pcap)
+
+  The images were booted under QEMU with -object filter-dump on the slirp
+  netdev (40 s, RNG + NIC attached, same run_qemu.sh):
+    release:   4 packets: ARP request + ARP reply + 2 UDP, 1 to port 7777
+    benchmark: 4 packets: identical shape
+  i.e. the full demo path (netin -> broker verdict -> dataplane -> appd ->
+  egress) executes with the timer plane and virtio-rng entropy plane live;
+  the rate-burst frames are policy-denied at the broker and correctly never
+  reach the wire in either config.
+
+5. Follow-up item this creates (added to PORT_NOTES 3 as item 10)
+
+  sDDF serial plane: uart driver PD + serial virtualiser/printf server,
+  PDs as serial clients (queue-based, no direct device access). Restores
+  the product audit transcript in release/benchmark configs through real
+  hardware isolation instead of the kernel debug console, and removes the
+  console dependency from the debug-only TCB surface.
+
+Reproduce:
+  make MICROKIT_CONFIG=<debug|release|benchmark> BUILD_DIR=<dir> \
+       MICROKIT_SDK=<sdk> CROSS=<aarch64-none-elf->
+  ./run_qemu.sh <dir>/ocasion.img   # boot; the marker/absence assertions
+                                    # and the size table come from its
+                                    # transcript + stat (no separate audit
+                                    # script exists in the tree)
+  ./run_qemu.sh <dir>/ocasion.img \
+      -object filter-dump,id=f0,netdev=ocn0,file=x.pcap  # wire capture
+
+NOTE (2026-12-25): scripts/config_audit.sh and scripts/config_liveness.sh now
+automate the size audit and the wire-liveness pcap check above.
+
+====================================================================
+FAULT-PLANE REFRESH (2026-12-24, PORT_NOTES §11)
+====================================================================
+
+The fault plane (broker fault() + crash policy in every PD) and the
+unified real HMAC (stub-backend fix) changed all three configs. Same
+matrix, re-measured:
+
+  config           ocasion.img   PD ELF total    delta(img)
+  build (debug)       3875064        2364688           -
+  build-release       3692036        2193640      -183028 (-4.7%)
+  build-benchmark     3692376        2196520         +340 vs release
+
+The benchmark-over-release delta is unchanged (+340 B of seL4 benchmark
+hooks), confirming the config story survives the new code. The release
+finding also survives: release/benchmark remain console-silent, so crash
+containment in a release image is observable only on the wire (a
+quarantined appd stops echoing UDP; the broker's rings keep flowing) until
+the serial plane (item 9) exists.
+
+New shipped debug image sha256: b107349b50a291fa55ac2d36cde360722e23685aba149e0862e96ae3e87e6e85
+(was 748e6975... before the fault plane; RELEASE_VERIFY.txt refreshed).
+
+== UPDATE 2026-12-24 (serial plane, PORT_NOTES §12) ==
+The console-silence finding above is CLOSED. The audit transcript now rides
+the sDDF serial plane (uart_driver + serial_virt + per-PD serial clients) in
+EVERY SDK config: release 9/9 transcript markers, benchmark 9/9, debug 9/9
+(each with the ARP exchange + UDP egress on the wire, filter-dump pcaps).
+The stuck-source negative boot asserts 5/5 fail-closed in release.
+New shipped image sha256 (debug): 3377ed702fdea6ea190435e078bba8b4a6ae2238f2664d5e7c233a27ee973be3
+Sizes: debug 3997064 / release 3796556 / benchmark 3796976 bytes
+(release = debug minus the debug console/kernel-print dependency, plus the
+serial plane objects; benchmark = release + 420 B of seL4 benchmark hooks).
+
+====================================================================
+FAN-OUT REFRESH (2026-12-25, 0.5.0 / PORT_NOTES §13-§14)
+====================================================================
+
+The net fan-out plane (netcopy + nettap, 13 PDs) changed all three
+configs. Same matrix, re-measured on the shipped images (hashes in
+RELEASE.md / RELEASE_VERIFY.txt):
+
+  config           ocasion.img   PD ELF total    delta(img)
+  build (debug)       4172832        3250456           -
+  build-release       3936124        2989848      -236708 (-5.7%)
+  build-benchmark     3936624        2994504         +500 vs release
+
+The release delta is still the loader/kernel/PD debug payload leaving the
+image; benchmark adds 500 B of seL4 benchmark hooks on top of release.
+
+Console story (post item 10): the audit transcript rides the sDDF serial
+plane in EVERY config - release and benchmark each asserted 12/12
+transcript markers live on 2026-12-25 (the 9 baseline markers + `copy
+component up` + `mirror client armed` + `mirror #1`). The shipped
+transcripts were re-captured that day after a sandbox recycle left only
+SIGTERM stubs in boot-qemu-aarch64-{release,benchmark}.log; the image
+hashes did not move. The refreshed filter-dump pcaps show the same wire
+shape as section 4: 4 packets each (ARP request + ARP reply + 2 UDP);
+the rate-burst frames are policy-denied at the broker and never reach
+the wire in either config.

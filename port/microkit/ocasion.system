@@ -1,0 +1,485 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ocasion.system - seL4 Microkit system description for the Ocasion port.
+  Target: Microkit 2.4.0 SDK, board qemu_virt_aarch64, config debug.
+  Syntax verified against SDK 2.4.0 (example/{hello,setvar,passive_server}).
+
+  Structural isolation: each leaf PD has exactly ONE channel to the broker
+  for the POLICY plane - appd, vault, dataplane cannot address each other
+  even in principle; every cross-PD interaction is either a protected
+  procedure call (appd -> broker -> vault) or a policy-checked ring hop
+  (netin <-> broker <-> dataplane <-> broker <-> appd), with the broker PD
+  enforcing the compiled Ocasion policy (deny-by-default).
+
+  HARDWARE plane (sDDF): the net plane now has the upstream sDDF COPY
+  COMPONENT shape: eth_driver's single client is the netcopy PD, and netcopy
+  fans every ingress frame out to TWO virtual clients with per-client
+  private memory - netin (the policy path, tx+rx) and nettap (an rx-only
+  mirror that observes frames and cannot act on them: no tx queues, no
+  policy channels). This mirrors the Linux prototype, where netin (root)
+  owned the TUN device. The policy gate still sees every frame: netin pushes
+  real NIC frames into the broker pipeline as FRAME_IN, and egress leaves
+  through netin too. eth_driver talks ONLY to netcopy + the virtio device.
+
+  TIMER plane (sDDF shape): timer_driver owns the ARM generic physical timer
+  (CNTP registers + PPI 30) and is the ONLY PD that touches timer hardware;
+  timer_server validates clients and schedules deadlines; the broker
+  registers a 100ms periodic timeout at boot and derives the policy
+  engine's rate-limit windows from those notification ticks (previously:
+  direct CNTPCT_EL0 reads in every PD via log_mk.c). Priorities ascend
+  along the ppcall chain (broker 150 < server 155 < driver 200) as the
+  Microkit tool requires for PPC callees.
+
+  ENTROPY plane (sDDF shape): rng_driver owns the virtio-rng device
+  (virtio-mmio bus.1, GIC INTID 49) and is the ONLY PD that touches it; the
+  vault is its single client over a notify-only channel + the shared entropy
+  pool (mk_entropy.h). The vault's OQS_randombytes_custom_algorithm provider
+  is a SHA-256/ChaCha20 extract-then-expand DRBG fed from that pool - the
+  CNTPCT-seeded demo PRNG is gone. The vault keeps exactly ONE policy-plane
+  channel (the broker); its entropy channel is hardware plane, like netin's
+  eth_driver channels.
+
+  DMA regions are identity-mapped (vaddr == phys_addr) so the sDDF
+  buffer.io_or_offset convention (= physical address handed to virtio)
+  works with no translation anywhere. virtio-mmio regs + their edge IRQ
+  (GIC INTID 48) belong to eth_driver alone. See sddf_qemu_aarch64_plat.h
+  for the single source of truth of every address and channel id.
+
+  Shared policy-plane regions carry the SPSC ring pairs (up = leaf->broker,
+  down = broker->leaf, each 32 x 4KB bounce pages) plus an 8KB ppcall
+  payload stage. The microkit tool rewrites the stored value of the
+  setvar_vaddr symbols with the mapping's virtual address.
+
+  FAULT plane (Microkit parent/child): the four policy-plane leaf PDs are
+  NESTED inside the broker's <protection_domain> element, which makes the
+  broker their designated fault handler: a faulting child (invalid memory
+  access, illegal instruction) is delivered to the broker's fault() entry
+  point instead of the system monitor. The broker applies the restart
+  policy of src/core/crash.c (RESTART under budget, QUARANTINE beyond) via
+  microkit_pd_restart/microkit_pd_stop - crash containment with no extra
+  capability cost (see PORT_NOTES.md §11). Child ids are explicit and equal
+  the broker-side channel ids: appd=1, vault=2, netin=3, dataplane=4.
+  The sDDF infrastructure PDs (eth/timer/rng drivers, timer server,
+  netcopy, nettap) stay top-level: their faults still surface at the
+  monitor (residual, §11).
+-->
+<system>
+    <!-- policy plane -->
+    <memory_region name="region_broker_appd" size="0x44000" />
+    <memory_region name="region_broker_vault" size="0x44000" />
+    <memory_region name="region_broker_netin" size="0x44000" />
+    <memory_region name="region_broker_dataplane" size="0x44000" />
+
+    <!-- sDDF hardware plane (addresses = sddf_qemu_aarch64_plat.h).
+         Physical side: driver queues + DMA data (netcopy-owned). Virtual
+         side: per-client private queue/data regions (plain RAM, cached). -->
+    <memory_region name="region_net_regs"   size="0x1000"  page_size="0x1000" phys_addr="0x0a000000" />
+    <memory_region name="region_net_hwring" size="0x20000" page_size="0x1000" phys_addr="0x61200000" />
+    <memory_region name="region_net_rxdata" size="0x100000" page_size="0x1000" phys_addr="0x61000000" />
+    <memory_region name="region_net_txdata" size="0x100000" page_size="0x1000" phys_addr="0x61100000" />
+    <memory_region name="region_net_rxq"    size="0x10000" />
+    <memory_region name="region_net_txq"    size="0x10000" />
+    <!-- virtual clients (netcopy fans frames out into these) -->
+    <memory_region name="region_netin_rxq"    size="0x10000" />
+    <memory_region name="region_netin_txq"    size="0x10000" />
+    <memory_region name="region_netin_rxdata" size="0x100000" page_size="0x1000" />
+    <memory_region name="region_netin_txdata" size="0x100000" page_size="0x1000" />
+    <memory_region name="region_tap_rxq"    size="0x10000" />
+    <memory_region name="region_tap_rxdata" size="0x40000"  page_size="0x1000" />
+
+    <!-- sDDF entropy plane (addresses = sddf_qemu_aarch64_plat.h) -->
+    <memory_region name="region_rng_hwring" size="0x10000" page_size="0x1000" phys_addr="0x61300000" />
+    <memory_region name="region_rng_hwdata" size="0x10000" page_size="0x1000" phys_addr="0x61400000" />
+    <memory_region name="region_rng_pool"   size="0x20000" />
+
+    <!-- sDDF serial plane (addresses = sddf_qemu_aarch64_plat.h): PL011 UART0
+         is the ONLY console path - replaces microkit_dbg_puts (a kernel
+         DEBUG-build syscall that disappears in release/benchmark). The
+         driver-side queue+data pair is shared with serial_virt; each
+         client PD gets its own queue (control ring) + data (char FIFO) pair
+         and maps it at the same vaddr 0x30800000/0x30900000. -->
+    <memory_region name="region_uart_regs"    size="0x1000"  page_size="0x1000" phys_addr="0x09000000" />
+    <memory_region name="region_uart_txq"     size="0x1000" />
+    <memory_region name="region_uart_txdata"  size="0x10000" />
+    <memory_region name="region_ser_appd_q"       size="0x1000" />
+    <memory_region name="region_ser_appd_d"       size="0x10000" />
+    <memory_region name="region_ser_vault_q"      size="0x1000" />
+    <memory_region name="region_ser_vault_d"      size="0x10000" />
+    <memory_region name="region_ser_netin_q"      size="0x1000" />
+    <memory_region name="region_ser_netin_d"      size="0x10000" />
+    <memory_region name="region_ser_dataplane_q"  size="0x1000" />
+    <memory_region name="region_ser_dataplane_d"  size="0x10000" />
+    <memory_region name="region_ser_broker_q"     size="0x1000" />
+    <memory_region name="region_ser_broker_d"     size="0x10000" />
+    <memory_region name="region_ser_eth_q"        size="0x1000" />
+    <memory_region name="region_ser_eth_d"        size="0x10000" />
+    <memory_region name="region_ser_timerdrv_q"   size="0x1000" />
+    <memory_region name="region_ser_timerdrv_d"   size="0x10000" />
+    <memory_region name="region_ser_timersrv_q"   size="0x1000" />
+    <memory_region name="region_ser_timersrv_d"   size="0x10000" />
+    <memory_region name="region_ser_rng_q"        size="0x1000" />
+    <memory_region name="region_ser_rng_d"        size="0x10000" />
+    <memory_region name="region_ser_copy_q"       size="0x1000" />
+    <memory_region name="region_ser_copy_d"       size="0x10000" />
+    <memory_region name="region_ser_tap_q"        size="0x1000" />
+    <memory_region name="region_ser_tap_d"        size="0x10000" />
+
+    <protection_domain name="broker" priority="150" stack_size="16384">
+        <program_image path="broker.elf" />
+        <map mr="region_broker_appd"      vaddr="0x30000000" setvar_vaddr="oc_reg_appd" />
+        <map mr="region_broker_vault"     vaddr="0x30100000" setvar_vaddr="oc_reg_vault" />
+        <map mr="region_broker_netin"     vaddr="0x30200000" setvar_vaddr="oc_reg_netin" />
+        <map mr="region_broker_dataplane" vaddr="0x30300000" setvar_vaddr="oc_reg_dp" />
+        <map mr="region_ser_broker_q" vaddr="0x30800000" />
+        <map mr="region_ser_broker_d" vaddr="0x30900000" />
+
+        <!-- ===== CHILDREN: their faults are delivered to the broker's
+             fault() entry point (restart policy = src/core/crash.c).
+             Everything else about each child is unchanged (same program
+             image, mappings, channels, priorities as before nesting). -->
+
+        <!-- netin inits BEFORE netcopy (priority 145 > 140): its init() fills
+             its OWN client rx/tx free queues so netcopy has somewhere to
+             memcpy frames into; the driver DMA free queue is netcopy's job
+             now. netin is a netcopy CLIENT: its rx/tx rings live in the
+             private client regions (plain RAM), not in the driver DMA
+             regions it used before the copy component existed. -->
+        <protection_domain name="netin" priority="145" id="3">
+            <program_image path="netin.elf" />
+            <map mr="region_broker_netin" vaddr="0x30000000" setvar_vaddr="oc_reg_broker" />
+            <map mr="region_netin_rxq"    vaddr="0x60200000" />
+            <map mr="region_netin_txq"    vaddr="0x60300000" />
+            <map mr="region_netin_rxdata" vaddr="0x61500000" />
+            <map mr="region_netin_txdata" vaddr="0x61600000" />
+            <map mr="region_ser_netin_q" vaddr="0x30800000" />
+            <map mr="region_ser_netin_d" vaddr="0x30900000" />
+        </protection_domain>
+
+        <protection_domain name="dataplane" priority="130" id="4">
+            <program_image path="dataplane.elf" />
+            <map mr="region_broker_dataplane" vaddr="0x30000000" setvar_vaddr="oc_reg_broker" />
+            <map mr="region_ser_dataplane_q" vaddr="0x30800000" />
+            <map mr="region_ser_dataplane_d" vaddr="0x30900000" />
+        </protection_domain>
+
+        <!-- vault: 128KB stack (PQClean ML-DSA-44 keypair/sign put the 16KB
+             polyvec matrix + several 4KB polyveck temporaries on the stack);
+             PD image also carries the 64KB bounded heap pool in .bss (liboqs
+             one-shot allocations, see LIBOQS_PORT.md). The entropy pool is the
+             vault's hardware-plane window: it READS driver-written bytes only.
+             Key generation draws randomness through the DRBG in mk_entropy.c
+             (virtio-rng -> pool -> SHA-256/ChaCha20), never from CNTPCT.
+             Priority 160 > broker 150: required for the broker->vault ppcall
+             (PPC callees must outrank callers); a child above its parent is
+             legal in Microkit - fault delivery is not priority-ordered, the
+             kernel resumes the parent with the fault IPC whenever it runs. -->
+        <protection_domain name="vault" priority="160" stack_size="131072" id="2">
+            <program_image path="vault.elf" />
+            <map mr="region_broker_vault" vaddr="0x30000000" setvar_vaddr="oc_reg_broker" />
+            <map mr="region_rng_pool" vaddr="0x30400000" setvar_vaddr="oc_reg_rng" />
+            <map mr="region_ser_vault_q" vaddr="0x30800000" />
+            <map mr="region_ser_vault_d" vaddr="0x30900000" />
+        </protection_domain>
+
+        <protection_domain name="appd" priority="100" id="1">
+            <program_image path="appd.elf" />
+            <map mr="region_broker_appd" vaddr="0x30000000" setvar_vaddr="oc_reg_broker" />
+            <map mr="region_ser_appd_q" vaddr="0x30800000" />
+            <map mr="region_ser_appd_d" vaddr="0x30900000" />
+        </protection_domain>
+    </protection_domain>
+
+    <!-- serial plane: uart_driver owns the PL011 and is the ONLY PD that
+         touches UART hardware; serial_virt multiplexes the 11 client tx
+         rings into the driver's single tx stream. Tx-only (no console
+         input; the harness feeds /dev/null). Priorities 200/199 boot both
+         before every client, so no audit line can precede the console. -->
+    <protection_domain name="uart_driver" priority="200" stack_size="16384">
+        <program_image path="uart_driver.elf" />
+        <map mr="region_uart_regs"  vaddr="0x09000000" cached="false" />
+        <map mr="region_uart_txq"    vaddr="0x60500000" />
+        <map mr="region_uart_txdata" vaddr="0x60600000" />
+        <!-- irq 33 = GIC INTID (SPI 1 + 32) for serial@9000000, level-high -->
+        <irq irq="33" id="0" trigger="level" />
+    </protection_domain>
+
+    <protection_domain name="serial_virt" priority="199" stack_size="16384">
+        <program_image path="serial_virt.elf" />
+        <map mr="region_uart_txq"    vaddr="0x60500000" />
+        <map mr="region_uart_txdata" vaddr="0x60600000" />
+        <!-- all 11 client rings: queues stride 0x1000 from 0x62000000,
+             data regions stride 0x10000 from 0x63000000 (plat header);
+             indices 9/10 are netcopy/nettap (their conn.ids are 10/11) -->
+        <map mr="region_ser_appd_q"      vaddr="0x62000000" />
+        <map mr="region_ser_appd_d"      vaddr="0x63000000" />
+        <map mr="region_ser_vault_q"     vaddr="0x62001000" />
+        <map mr="region_ser_vault_d"     vaddr="0x63010000" />
+        <map mr="region_ser_netin_q"     vaddr="0x62002000" />
+        <map mr="region_ser_netin_d"     vaddr="0x63020000" />
+        <map mr="region_ser_dataplane_q" vaddr="0x62003000" />
+        <map mr="region_ser_dataplane_d" vaddr="0x63030000" />
+        <map mr="region_ser_broker_q"    vaddr="0x62004000" />
+        <map mr="region_ser_broker_d"    vaddr="0x63040000" />
+        <map mr="region_ser_eth_q"       vaddr="0x62005000" />
+        <map mr="region_ser_eth_d"       vaddr="0x63050000" />
+        <map mr="region_ser_timerdrv_q"  vaddr="0x62006000" />
+        <map mr="region_ser_timerdrv_d"  vaddr="0x63060000" />
+        <map mr="region_ser_timersrv_q"  vaddr="0x62007000" />
+        <map mr="region_ser_timersrv_d"  vaddr="0x63070000" />
+        <map mr="region_ser_rng_q"       vaddr="0x62008000" />
+        <map mr="region_ser_rng_d"       vaddr="0x63080000" />
+        <map mr="region_ser_copy_q"      vaddr="0x62009000" />
+        <map mr="region_ser_copy_d"      vaddr="0x63090000" />
+        <map mr="region_ser_tap_q"       vaddr="0x6200a000" />
+        <map mr="region_ser_tap_d"       vaddr="0x630a0000" />
+    </protection_domain>
+
+    <!-- eth_driver: vendored upstream sDDF virtio-net driver (qemu_virt_aarch64).
+         Owns the virtio-mmio register block and its edge IRQ; DMA regions are
+         identity-mapped (vaddr == phys_addr). Its single client is netcopy. -->
+    <protection_domain name="eth_driver" priority="120" stack_size="16384">
+        <program_image path="eth_driver.elf" />
+        <map mr="region_net_regs"   vaddr="0x0a000000" cached="false" />
+        <map mr="region_net_hwring" vaddr="0x61200000" cached="false" />
+        <map mr="region_net_rxq"    vaddr="0x60000000" />
+        <map mr="region_net_txq"    vaddr="0x60100000" />
+        <map mr="region_ser_eth_q"  vaddr="0x30800000" />
+        <map mr="region_ser_eth_d"  vaddr="0x30900000" />
+        <!-- irq 48 = GIC INTID (SPI 16 + 32) for virtio_mmio@a000000; QEMU's real
+         DTB lists interrupts = <0 0x10 1> (SPI, edge). Microkit SDF expects
+         the kernel INTID, not the raw SPI number. -->
+        <irq irq="48" id="0" trigger="edge" />
+    </protection_domain>
+
+    <!-- netcopy: the sDDF rx COPY COMPONENT (upstream shape, post-0.4.0).
+         The driver's single client on the physical side; fans every ingress
+         frame out to the two virtual clients (netin + nettap) by memcpy into
+         per-client private buffers, and fans client tx in toward the driver.
+         Owns the driver DMA buffers (identity-mapped, uncached - the device
+         writes them) and fills the driver rx free queue at boot. Pure
+         software PD: no device, no IRQ, notify-driven. Priority 140: boots
+         after netin (145, fills its client free queues) and before the
+         eth_driver (120, whose boot rx_provide() drains the queue netcopy
+         filled). Top-level infra PD: faults surface at the monitor (§11). -->
+    <protection_domain name="netcopy" priority="140" stack_size="16384">
+        <program_image path="netcopy.elf" />
+        <!-- physical side: driver queues + DMA data (identity, uncached) -->
+        <map mr="region_net_rxq"    vaddr="0x60000000" />
+        <map mr="region_net_txq"    vaddr="0x60100000" />
+        <map mr="region_net_rxdata" vaddr="0x61000000" cached="false" />
+        <map mr="region_net_txdata" vaddr="0x61100000" cached="false" />
+        <!-- virtual client 0: netin (same vaddrs as netin maps them, so a
+             descriptor's io_or_offset means the same thing in both PDs) -->
+        <map mr="region_netin_rxq"    vaddr="0x60200000" />
+        <map mr="region_netin_txq"    vaddr="0x60300000" />
+        <map mr="region_netin_rxdata" vaddr="0x61500000" />
+        <map mr="region_netin_txdata" vaddr="0x61600000" />
+        <!-- virtual client 1: nettap (rx only) -->
+        <map mr="region_tap_rxq"    vaddr="0x60400000" />
+        <map mr="region_tap_rxdata" vaddr="0x61700000" />
+        <map mr="region_ser_copy_q" vaddr="0x30800000" />
+        <map mr="region_ser_copy_d" vaddr="0x30900000" />
+    </protection_domain>
+
+    <!-- nettap: passive mirror client of netcopy (rx-only). Receives a copy
+         of every ingress frame into its own private memory, counts and logs
+         it, returns the buffer. Cannot act on frames: no tx queues, and no
+         policy-plane channel at all (it is an infra PD like the drivers).
+         Priority 135: boots before the eth_driver (120), so the mirror free
+         queue is armed before the first frame can arrive. -->
+    <protection_domain name="nettap" priority="135" stack_size="16384">
+        <program_image path="nettap.elf" />
+        <map mr="region_tap_rxq"    vaddr="0x60400000" />
+        <map mr="region_tap_rxdata" vaddr="0x61700000" />
+        <map mr="region_ser_tap_q"  vaddr="0x30800000" />
+        <map mr="region_ser_tap_d"  vaddr="0x30900000" />
+    </protection_domain>
+
+    <!-- vault (now a broker child, see the nested block above) -->
+
+    <!-- timer_driver: sDDF-shaped generic-timer driver. Sole owner of the
+         non-secure physical timer (CNTP_CVAL/CNTP_CTL at EL1 - seL4 enables
+         CNTHCTL.EL1PCEN/EL1PCTEN; the VIRTUAL counter traps, see
+         PORT_NOTES.md). PPI 30 = CNTPNSIRQ (non-secure physical timer,
+         level-high). Its <irq> notification shares the channel-id space,
+         hence driver ch0 = IRQ, ch1 = server. NOTE: SDK 2.4.0's SDF schema
+         has no 'ppi' attribute yet; irq="30" is the raw GIC INTID (PPI
+         range 16..31) and the tool accepts it as-is. -->
+    <protection_domain name="timer_driver" priority="200">
+        <program_image path="timer_driver.elf" />
+        <map mr="region_ser_timerdrv_q" vaddr="0x30800000" />
+        <map mr="region_ser_timerdrv_d" vaddr="0x30900000" />
+        <irq irq="30" id="0" trigger="level" />
+    </protection_domain>
+
+    <!-- timer_server: client policy for the timer plane (period validation,
+         free-running deadlines, tick fan-out). The broker's rate-limit
+         windows are its first client. -->
+    <protection_domain name="timer_server" priority="155">
+        <program_image path="timer_server.elf" />
+        <map mr="region_ser_timersrv_q" vaddr="0x30800000" />
+        <map mr="region_ser_timersrv_d" vaddr="0x30900000" />
+    </protection_domain>
+
+    <!-- rng_driver: sDDF-shaped virtio-rng entropy driver. Sole owner of the
+         virtio-mmio bus.1 register block (+0x200 INSIDE the same 4KB page as
+         bus.0 - Microkit frames are 4KB minimum, virtio-mmio slots 0x200
+         apart; both drivers hold caps to that page, each only touches its
+         own block - caveat in PORT_NOTES/ENTROPY_PORT). DMA regions are
+         identity-mapped. Priority 170: boots BEFORE the vault (160) so the
+         pool is full before the first keygen, and the driver can service
+         vault refill notifies while the vault spins. -->
+    <protection_domain name="rng_driver" priority="170" stack_size="16384">
+        <program_image path="rng_driver.elf" />
+        <!-- shared virtio page (bus.0 = eth at +0x000, bus.1 = rng at +0x200) -->
+        <map mr="region_net_regs"  vaddr="0x0a000000" cached="false" />
+        <map mr="region_rng_hwring" vaddr="0x61300000" cached="false" />
+        <map mr="region_rng_hwdata" vaddr="0x61400000" cached="false" />
+        <map mr="region_rng_pool" vaddr="0x30400000" setvar_vaddr="oc_reg_rng" />
+        <map mr="region_ser_rng_q" vaddr="0x30800000" />
+        <map mr="region_ser_rng_d" vaddr="0x30900000" />
+        <!-- irq 49 = GIC INTID (SPI 17 + 32) for virtio_mmio@a000200, edge -->
+        <irq irq="49" id="0" trigger="edge" />
+    </protection_domain>
+
+    <!-- ============ policy-plane channels (unchanged) ============ -->
+    <!-- appd calls broker (PPC); broker answers after policy check -->
+    <channel>
+        <end pd="broker" id="1" />
+        <end pd="appd" id="0" pp="true" />
+    </channel>
+    <!-- broker calls vault (PPC); vault answers from protected() -->
+    <channel>
+        <end pd="broker" id="2" pp="true" />
+        <end pd="vault" id="0" />
+    </channel>
+    <!-- netin ring channel (notifications only) -->
+    <channel>
+        <end pd="broker" id="3" />
+        <end pd="netin" id="0" />
+    </channel>
+    <!-- dataplane ring channel (notifications only) -->
+    <channel>
+        <end pd="broker" id="4" />
+        <end pd="dataplane" id="0" />
+    </channel>
+
+    <!-- ============ sDDF hardware plane channels ============
+         PHYSICAL side: driver <-> netcopy (the copy component is now the
+         driver's single client, same ids the netin pair used before):
+         rx path: driver notifies netcopy when frames landed (virt_rx.id=1);
+         netcopy notifies back after returning DMA buffers to the rx free
+         queue. tx path: netcopy notifies driver after enqueuing to tx
+         active (virt_tx.id=2); driver notifies back when buffers are freed. -->
+    <channel>
+        <end pd="eth_driver" id="1" />
+        <end pd="netcopy" id="0" />
+    </channel>
+    <channel>
+        <end pd="eth_driver" id="2" />
+        <end pd="netcopy" id="1" />
+    </channel>
+    <!-- VIRTUAL side, client 0 (netin, policy path, tx+rx): netcopy notifies
+         netin after a copied rx batch / returned tx buffers; netin notifies
+         netcopy after re-arming its client free queues / enqueuing tx. -->
+    <channel>
+        <end pd="netcopy" id="2" />
+        <end pd="netin" id="1" />
+    </channel>
+    <channel>
+        <end pd="netcopy" id="3" />
+        <end pd="netin" id="2" />
+    </channel>
+    <!-- VIRTUAL side, client 1 (nettap mirror, rx only) -->
+    <channel>
+        <end pd="netcopy" id="4" />
+        <end pd="nettap" id="0" />
+    </channel>
+
+    <!-- ============ sDDF timer plane channels ============ -->
+    <!-- driver <-> server: server ppcalls SET_DEADLINE/GET_TIME (its end is
+         the pp/caller side); the driver notifies back when the deadline IRQ
+         fires. The driver's IRQ notification occupies id 0. -->
+    <channel>
+        <end pd="timer_driver" id="1" />
+        <end pd="timer_server" id="1" pp="true" />
+    </channel>
+    <!-- server <-> broker: broker registers a 100ms periodic tick and reads
+         the policy clock per tick (GET_TIME ppcall); the server notifies the
+         tick. pp on the broker end (it is the ppcall caller). -->
+    <channel>
+        <end pd="timer_server" id="0" />
+        <end pd="broker" id="5" pp="true" />
+    </channel>
+
+    <!-- ============ sDDF entropy plane channels ============ -->
+    <!-- rng_driver <-> vault (notifications only, no ppcall, no pp end):
+         vault notifies after draining the pool / to request a refill; the
+         driver notifies after every fill batch (and once at boot, which the
+         tool delivers post-init per PORT_NOTES fact 4). -->
+    <channel>
+        <end pd="rng_driver" id="1" />
+        <end pd="vault" id="1" />
+    </channel>
+
+    <!-- ============ sDDF serial plane channels ============
+         11 clients -> serial_virt (the clients[] array index in
+         pd_serial_virt_glue.c is dense 0..10; conn.id is the serial_virt
+         end id below), plus serial_virt -> uart_driver (driver end id 1;
+         virt end id 9 = config.driver.id). All notify-only. Every client
+         emits through its OWN ring in every SDK config (PORT_NOTES §12:
+         the direct child->serial-channel notify was measured working in
+         every config once the client objects were actually compiled; the
+         old broker-relay design was retired). The client-side ids mirror
+         sddf_qemu_aarch64_plat.h (OC_SER_CH_*) and the -DOC_SERIAL_TX_CH=
+         compile flags; the infra PDs swallow the virtualiser's
+         consumer-signal back-notify silently (recursion hazard). -->
+    <channel>
+        <end pd="serial_virt" id="0" />
+        <end pd="appd" id="1" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="1" />
+        <end pd="vault" id="2" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="2" />
+        <end pd="netin" id="3" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="3" />
+        <end pd="dataplane" id="1" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="4" />
+        <end pd="broker" id="6" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="5" />
+        <end pd="eth_driver" id="3" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="6" />
+        <end pd="timer_driver" id="2" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="7" />
+        <end pd="timer_server" id="2" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="8" />
+        <end pd="rng_driver" id="2" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="10" />
+        <end pd="netcopy" id="5" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="11" />
+        <end pd="nettap" id="1" />
+    </channel>
+    <channel>
+        <end pd="serial_virt" id="9" />
+        <end pd="uart_driver" id="1" />
+    </channel>
+</system>

@@ -1,0 +1,107 @@
+/*
+ * mk_entropy.h - production entropy plane shared contract (rng_driver <-> vault).
+ *
+ * The rng_driver PD fills the pool from the virtio-rng device; the vault PD
+ * consumes it through the DRBG installed as OQS_randombytes_custom_algorithm
+ * (mk_entropy.c, linked only into vault.elf).
+ *
+ * Pool = SPSC byte ring with free-running counters (same convention as the
+ * oc_channel rings: counters never wrap semantics, position = counter % size).
+ * Single-hart image, cached mapping on both sides -> volatile fields +
+ * compiler barriers are sufficient; no DMA ever touches the pool (the driver
+ * copies out of its own uncached DMA staging buffers first).
+ *
+ * Layout is fixed so the two PDs cannot disagree: 64-byte header, then the
+ * data window. The region in ocasion.system is 0x20000 bytes; the struct
+ * must fit inside it.
+ */
+#ifndef MK_ENTROPY_H
+#define MK_ENTROPY_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+#define OC_RNG_POOL_MAGIC 0x4f43524eu   /* "OCRN" */
+#define OC_RNG_POOL_DATA  65536u        /* 16 x 4 KiB device staging buffers */
+
+typedef struct oc_rng_pool {
+    volatile uint32_t magic;             /* OC_RNG_POOL_MAGIC once written */
+    volatile uint32_t ready;             /* 1 = driver posted its first fill */
+    volatile uint32_t size;              /* data window bytes (65536) */
+    volatile uint32_t wptr;              /* driver write counter (free-running) */
+    volatile uint32_t rptr;              /* vault read counter (free-running) */
+    volatile uint32_t seq;               /* bumped after every driver fill batch */
+    volatile uint32_t dropped;           /* bytes discarded (pool full) */
+    volatile uint32_t errors;            /* device/poll failures seen by driver */
+    _Alignas(64) uint8_t data[OC_RNG_POOL_DATA];
+} oc_rng_pool_t;
+
+_Static_assert(sizeof(oc_rng_pool_t) <= 0x20000, "pool must fit region_rng_pool");
+
+/* ---- vault-side entropy API (mk_entropy.c; vault.elf links it) ----
+ * Fail-closed contract: every function that cannot make progress from REAL
+ * entropy halts the vault PD (oc_log + wfe loop). There is deliberately NO
+ * CNTPCT/time-based fallback - the demo PRNG it replaces was exactly that.
+ */
+int         oc_ent_init(void);        /* 0 ok; pool invalid/starved/health-test
+                                       * failure = vault halts before keygen */
+void        oc_ent_random(uint8_t *buf, size_t n);   /* OQS_randombytes provider */
+int         oc_ent_probe_refill(void);/* exercise vault->driver->vault roundtrip; 0 ok */
+const char *oc_ent_source(void);      /* "virtio-rng(bus.1)" or "invalid" */
+void        oc_ent_stats(uint32_t *from_pool, uint32_t *generated,
+                         uint32_t *reseeds, uint32_t *noent);
+
+/* ---- DRBG hardening: FIPS-style health tests (SP 800-90B shape) ----------
+ *
+ * The construction is ctx-parameterised (oc_drbg_ctx_t) so the startup KAT
+ * runs on a fixed test context and cannot touch the runtime key. All test
+ * primitives return 0 = pass, -1 = failure; the CALLERS in mk_entropy.c
+ * turn -1 into fail_closed() (vault halt). Host unit tests call them
+ * directly to prove each detector with mutated inputs.
+ */
+#define OC_ENT_HEALTH_UNIT 32u    /* noise block / keystream block size */
+#define OC_ENT_APT_WINDOW  4096u  /* adaptive proportion test window (bytes) */
+/* APT cutoff: SP 800-90B 4.4.2 shape with alpha = 2^-20 applied to the TEST
+ * (the union over all 256 byte values in the window, not one value):
+ * smallest c with 1-(1-tail(c))^256 <= 2^-20 for X ~ Binom(4096, 1/256).
+ * Computed exactly (lgamma binomial tail): tail(45) = 1.986e-09 gives
+ * P_window = 5.08e-07 <= 2^-20 = 9.54e-07; tail(44) = 5.69e-09 gives
+ * 1.46e-06 > alpha. Regenerate via the expression in ENTROPY_PORT.md. */
+#define OC_ENT_APT_CUTOFF  45u
+
+typedef struct oc_drbg_ctx {
+    uint8_t  key[32];
+    uint64_t gen_index;               /* bumped on every key change */
+} oc_drbg_ctx_t;
+
+/* reset all health-test state (init does this; tests use it between cases) */
+void oc_ent_health_reset(void);
+
+/* noise-source tests, one 32-byte block each */
+int  oc_ent_health_run32(const uint8_t *blk);   /* -1: 32 identical bytes */
+int  oc_ent_health_rep32(const uint8_t *blk);   /* -1: equals previous block */
+int  oc_ent_health_apt32(const uint8_t *blk);   /* -1: window count >= cutoff */
+
+/* continuous DRBG output test: feed arbitrary-length keystream; every
+ * completed 32-byte block is compared with the previous one */
+int  oc_ent_health_ks32(const uint8_t *ks, size_t n);   /* -1: block repeat */
+
+void oc_ent_health_stats(uint32_t *raw_blocks, uint32_t *apt_checks,
+                         uint32_t *ks_blocks);
+
+/* startup known-answer test: the construction (rekey -> derive_nonce ->
+ * ChaCha20 expand) evaluated on the fixed KAT context; init() compares this
+ * against OC_ENT_KAT_EXPECTED and halts the vault on mismatch */
+void oc_ent_kat_reference(uint8_t out[32]);
+
+/* the embedded KAT vector (generated by scripts/gen_kat.c from this exact
+ * construction; tests/test_ent_health.c recomputes and compares) */
+#define OC_ENT_KAT_EXPECTED { 0x60, 0xc9, 0x1d, 0xc9, 0x00, 0xe6, 0x6a, 0xbb, 0x24, 0xe4, 0x39, 0x41, 0xf7, 0x35, 0xfc, 0xe1, 0xca, 0xe5, 0x50, 0xf5, 0xb4, 0xad, 0x07, 0xe5, 0x13, 0x92, 0xf5, 0x9b, 0x1e, 0x21, 0x6c, 0xe1 }
+
+/* host-test hook: install a handler to OBSERVE fail_closed() instead of
+ * spinning forever. On target this stays NULL (log + wfe halt). A returning
+ * hook never resumes key generation - fail_closed falls through to the halt
+ * loop no matter what. */
+void oc_ent_set_fail_hook(void (*fn)(const char *why));
+
+#endif /* MK_ENTROPY_H */

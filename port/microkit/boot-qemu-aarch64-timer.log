@@ -1,0 +1,161 @@
+LDR|INFO: Setting all interrupts to Group 1
+LDR|INFO: GICv2 ITLinesNumber: 0x00000008
+LDR|INFO|CPU0: CurrentEL=EL2
+LDR|INFO|CPU0: Resetting CNTVOFF
+LDR|INFO: disabling MMU (if it was enabled)
+LDR|INFO: PSCI version is 1.1
+LDR|INFO: loader for seL4 starting
+LDR|INFO: flags:
+             seL4 configured as hypervisor
+LDR|INFO: kernel:      entry:   0x000000ffc0000000
+LDR|INFO: root server: physmem: 0x0000000060258000 -- 0x00000000603bf000
+LDR|INFO:              virtmem: 0x0000000000200000 -- 0x0000000000367000
+LDR|INFO:              entry  : 0x0000000000222778
+LDR|INFO: region: 0x00000000   addr: 0x0000000060000000   size: 0x0000000000258000   offset: 0x0000000000000000   type: 0x0000000000000001
+LDR|INFO: region: 0x00000001   addr: 0x0000000060258000   size: 0x000000000000aa08   offset: 0x0000000000258000   type: 0x0000000000000001
+LDR|INFO: region: 0x00000002   addr: 0x0000000060272a08   size: 0x0000000000014818   offset: 0x0000000000262a08   type: 0x0000000000000001
+LDR|INFO: region: 0x00000003   addr: 0x0000000060297220   size: 0x0000000000010080   offset: 0x0000000000277220   type: 0x0000000000000001
+LDR|INFO: region: 0x00000004   addr: 0x00000000602a8000   size: 0x0000000000030eb0   offset: 0x00000000002872a0   type: 0x0000000000000001
+LDR|INFO: region: 0x00000005   addr: 0x00000000602d9000   size: 0x00000000000e4000   offset: 0x00000000002b8150   type: 0x0000000000000001
+LDR|INFO: region: 0x00000006   addr: 0x00000000603be000   size: 0x00000000000001f8   offset: 0x000000000039c150   type: 0x0000000000000001
+LDR|INFO: copying region 0x00000000
+LDR|INFO: copying region 0x00000001
+LDR|INFO: copying region 0x00000002
+LDR|INFO: copying region 0x00000003
+LDR|INFO: copying region 0x00000004
+LDR|INFO: copying region 0x00000005
+LDR|INFO: copying region 0x00000006
+LDR|INFO|CPU0: active CPUs to start: 0x00000001
+LDR|INFO|CPU0: enabling MMU
+LDR|INFO|CPU0: CurrentEL=EL2
+LDR|INFO|CPU0: Resetting CNTVOFF
+LDR|INFO|CPU0: enabling MMU
+LDR|INFO|CPU0: jumping to kernel
+Bootstrapping kernel
+Warning: Could not infer GIC interrupt target ID, assuming 0.
+Available phys memory regions: 1
+  [60000000..c0000000)
+Reserved virt address space regions: 2
+  [8060000000..8060258000)
+  [8060258000..80603bf000)
+Booting all finished, dropped to user space
+INFO  [sel4_capdl_initializer::initialize] Starting CapDL initializer
+INFO  [sel4_capdl_initializer::initialize] Starting threads
+MON|INFO: Microkit Monitor started!
+[81ms][timer-drv] booted: generic timer CNTP owner, freq=62500 kHz, irq=30 (ppi, level)
+[92ms][vault-mk] booted: backend=liboqs (keys never leave this PD)
+[106ms][vault-mk] oqs selftest: ML-KEM-768 enc/dec PASS, ML-DSA-44 sign/verify PASS
+[107ms][vault-mk] oqs heap pool: high-water 752 B of 65536 B (one-shot struct allocs)
+[107ms][timer-srv] booted: no clients yet (driver armed on first REGISTER)
+[118ms][broker] booted: 14 rules compiled (embedded baseline), regions mapped
+[120ms][timer-srv] client registered: period=100ms (6250000 ticks, free-running)
+[120ms][broker] rate windows: tick-driven (timer server, period=100ms)
+[121ms][broker] netin kicked - frame pipeline starting
+[122ms][netin-mk] booted: 4 canned frames queued + sddf virtio-net backend (512 bufs x 2048B, mac 52:54:1:0:0:7)
+[123ms][netin-mk] inject #1 len=55: udp 10.0.0.9:5000 -> 10.0.0.1:7777 payload='hello ocasion'
+[124ms][netin-mk] inject #2 len=54: tcp dport=22 (ssh - should be DENIED by policy)
+[124ms][netin-mk] inject #3 len=1942: udp len 1942 > 1514 (should be DENIED by len bound)
+[124ms][netin-mk] inject #4 len=52: udp dport=9999 (ALLOW by policy, dropped by dataplane filter)
+[124ms][netin-mk] sddf tx ARP request: who has 10.0.2.2? tell 10.0.2.15 (real NIC frame)
+[126ms][broker] DENY netin->dataplane op=20 len=1942 verdict=DENY_NOPOLICY rule=0
+[128ms][dp-mk] ip checksum BAD seq=2 dropped
+[128ms][dp-mk] frame seq=4 proto=17 dport=9999 not served - dropped (total 1)
+    VIRTIO_NET_F_CTRL_GUEST_OFFLOADS
+    VIRTIO_NET_F_MAC
+    VIRTIO_NET_F_MRG_RXBUF
+    VIRTIO_NET_F_STATUS
+    VIRTIO_NET_F_CTRL_VQ
+    VIRTIO_NET_F_CTRL_RX
+    VIRTIO_NET_F_CTRL_VLAN
+    VIRTIO_NET_F_CTRL_RX_EXTRA
+    VIRTIO_NET_F_GUEST_ANNOUNCE
+    VIRTIO_NET_F_CTRL_MAC_ADDR
+    VIRTIO_F_INDIRECT_DESC
+    VIRTIO_F_EVENT_IDX
+    VIRTIO_F_VERSION_1
+    VIRTIO_F_RING_RESET
+ETH DRIVER|INFO: Printing virtIO net config:
+    mac: 52:54:0:12:34:56
+    status: 0x1
+    max_virtqueue_pairs: 0xffff
+    mtu: 0xffff
+    speed: 0xffffffff
+    duplex: 0xff
+    rss_max_key_size: 0xff
+    rss_max_indirection_table_length: 0xffff
+    supported_hash_types: 0xffffffff
+ETH DRIVER|INFO: irq status=0x0 (rx_used idx=1 tx_used idx=1)
+[134ms][appd-mk] booted on PD 'appd' (single channel -> broker)
+[135ms][appd-mk] PING: OK (allowed by policy)
+[136ms][appd-mk] SEAL: ERR detail=OC_ERR_NOKEY (expected: key slots are vault-private, created only by KEM_ENCAP)
+[137ms][appd-mk] KEM_ENCAP: OK ct=1088B kid=0 (real ML-KEM-768 encaps (liboqs aarch64-none-elf))
+[139ms][appd-mk] SEAL kid=0 (ML-KEM-derived ss): OK ct=69B (chacha20+HMAC-SHA256 in vault PD)
+[140ms][appd-mk] OPEN: OK roundtrip verified (ML-KEM-derived key, 25B plaintext matches)
+[140ms][appd-mk] SEAL kid=5: ERR detail=6 (expected: key slots are vault-private)
+[141ms][appd-mk] VAULT op=PING: ERR verdict=- rule=0 (broker refused)
+[141ms][appd-mk] ppcall demo complete; UDP echo path active
+[142ms][appd-mk] UDP 5000->7777 (13B) - echoing via dataplane
+[142ms][dp-mk] rebuilt reply frame len=55 (eth+ipv4+udp, csum fresh)
+[143ms][netin-mk] egress FRAME_OUT #1 len=55 (sddf tx -> NIC)
+ETH DRIVER|INFO: irq status=0x1 (rx_used idx=1 tx_used idx=2)
+[144ms][netin-mk] sddf rx ARP REPLY: 10.0.2.2 is at 52:55:a:0:2:2 (real NIC frame #1 len=64)
+[145ms][netin-mk] sddf tx UDP 10.0.2.15:7777 -> 10.0.2.2:7777 len=90 (on the wire; see README pcap notes)
+[145ms][netin-mk] rate burst: 230 frames vs rule 8 rate 200/s (1s window, tick-driven)
+[147ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[147ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[148ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[148ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[148ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[148ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[149ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[149ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[149ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[149ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[150ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[150ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[150ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[150ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[151ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[151ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[151ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[151ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[152ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[152ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[152ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[152ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[153ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[153ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[153ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[153ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[154ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[154ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[154ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[154ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[155ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[155ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[155ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[155ms][broker] DENY netin->dataplane op=20 len=52 verdict=DENY_RATE rule=8
+[156ms][netin-mk] burst injected: 230 frames into the policy pipeline
+[156ms][dp-mk] malformed frame seq=1001 len=64 dropped
+[156ms][dp-mk] frame seq=2000 proto=17 dport=9999 not served - dropped (total 2)
+ETH DRIVER|INFO: irq status=0x1 (rx_used idx=1 tx_used idx=3)
+[220ms][timer-srv] tick #1 delivered to broker (period 100ms)
+[220ms][broker] timer tick #1: policy clock=220ms
+[320ms][timer-srv] tick #2 delivered to broker (period 100ms)
+[320ms][broker] timer tick #2: policy clock=320ms
+[420ms][timer-srv] tick #3 delivered to broker (period 100ms)
+[420ms][broker] timer tick #3: policy clock=420ms
+[1020ms][broker] window @0s closed (tick-driven): allow=210 rate_denied=34
+[2620ms][broker] timer tick #25: policy clock=2620ms
+[5120ms][broker] timer tick #50: policy clock=5120ms
+[7620ms][broker] timer tick #75: policy clock=7620ms
+[10120ms][timer-srv] tick #100 delivered to broker (period 100ms)
+[10120ms][broker] timer tick #100: policy clock=10120ms
+[12620ms][broker] timer tick #125: policy clock=12620ms
+[15120ms][broker] timer tick #150: policy clock=15120ms
+[17620ms][broker] timer tick #175: policy clock=17620ms
+[20120ms][timer-srv] tick #200 delivered to broker (period 100ms)
+[20120ms][broker] timer tick #200: policy clock=20120ms
+[22620ms][broker] timer tick #225: policy clock=22620ms
+[25120ms][broker] timer tick #250: policy clock=25120ms
+[27620ms][broker] timer tick #275: policy clock=27620ms

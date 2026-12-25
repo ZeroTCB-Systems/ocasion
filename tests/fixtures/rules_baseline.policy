@@ -1,0 +1,29 @@
+# Ocasion baseline policy (rule language v2). Deny-by-default.
+# verdict src <pd|*> dst <pd|*> op <list|*> [len <=N|>=N|N..M] [srcport P] [dstport P] [fK ==v|in a,b] [rate N/s] [note "..."]
+# note: op lists must not contain spaces (comma-separated)
+
+# ---- health (appd PING is bench traffic: no audit noise) ----
+allow src appd      dst monitor   op PING
+audit src *         dst *         op PING   note "PINGs from other PDs are audited"
+
+# ---- control plane ----
+allow src appd      dst policy    op POLICY_QUERY
+allow src policy    dst appd      op POLICY_QUERY
+
+# ---- vault: only these ops; shared secrets never leave the vault PD ----
+allow src appd      dst vault     op PK_GET,KEM_ENCAP,KEM_DECAPS,SEAL,OPEN,SIGN,VERIFY
+allow src vault     dst appd      op PK_GET,KEM_ENCAP,KEM_DECAPS,SEAL,OPEN,SIGN,VERIFY
+deny   src *        dst vault     op *                note "vault exposes nothing else; keys never exported"
+
+# ---- data plane ----
+allow src netin     dst dataplane op FRAME_IN        len 14..1514 rate 200/s
+allow src dataplane dst netin     op FRAME_OUT       len 14..1514 rate 200/s
+allow src dataplane dst appd      op UDP_DELIVER     dstport 7777 len <=1400
+allow src appd      dst dataplane op UDP_SEND        srcport 7777 len <=1400 rate 100/s
+
+# ---- structural isolation (explicit deny notes) ----
+deny   src appd     dst netin     op *                note "apps cannot inject raw frames"
+deny   src netin    dst appd      op *                note "netin reaches apps only via dataplane"
+
+# ---- app self-loop ----
+allow src appd      dst appd      op ECHO_REQ,ECHO_RSP

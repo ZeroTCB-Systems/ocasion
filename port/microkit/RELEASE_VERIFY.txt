@@ -1,0 +1,156 @@
+== Ocasion 0.3.0 release verification (re-cut 2026-12-24) ==
+== run of scripts/verify_030_release.sh after the fault plane (PORT_NOTES §11) ==
+
+== 1. extract tarball ==
+   OK   extracted 175 files
+== 2. host suite from the extracted tree ==
+   OK   host suite: ALL TESTS PASSED
+        (stub backend - the extracted tree has no host liboqs; unit tests +
+         7 BDD scenarios + plane guards + fail-closed negative. This run
+         exposed and fixed the stub HMAC bug - see PORT_NOTES §11.)
+== 3. clean Microkit rebuild (fresh SDK + toolchain) ==
+   OK   rebuild OK: 3875064 bytes
+== image hash equality ==
+   OK   shipped == rebuilt (b107349b50a291fa55ac2d36cde360722e23685aba149e0862e96ae3e87e6e85)
+== 4. QEMU boots + transcript assertions ==
+   OK   boot-rebuilt: 7/7 markers
+        (entropy posted: 65536 B / ML-KEM-768 enc/dec PASS / ML-DSA-44
+         sign/verify PASS / client registered: period=100ms / rate windows:
+         tick-driven / rx ARP REPLY / DENY_RATE)
+   OK   boot-shipped: 7/7 markers
+== VERIFY GREEN == (6 ok, 0 failed)
+
+== suite state on the dev tree (same sources) ==
+- make test (liboqs backend): unit tests + bdd_runner 7/7 + bdd_qemu 9/9
+- make test + crash transcript (bin/bdd_qemu <rng> <norng> <crash>): 10/10
+- make san (ASan/UBSan): ALL TESTS PASSED
+- scripts/crash_demo.sh: CRASH CONTAINMENT DEMO GREEN
+  (4 wire triggers -> crash#1..3 RESTART, crash#4 QUARANTINE, broker ticking
+   after; vault re-served every restarted appd)
+- mutation checks on the containment scenario: 4/4 mutations caught
+  (flipped action, renumbered crash, renamed child, deleted FAULT line)
+
+== previous release's hash (pre-fault-plane, kept for the record) ==
+748e6975611c571576e0f571467570cf476da8bff9ed4a7b614423f0a8482c23
+
+== Ocasion 0.4.0 release verification (2026-12-24) ==
+== run of scripts/verify_040_release.sh (PORT_NOTES §3 item 12) ==
+
+== 1. extract tarball ==
+   OK   extracted 182 files (0.3.0 re-cut shipped 175; delta = the DRBG
+        health work: test_ent_health.c, health_boot.sh, gen_kat.c,
+        boot-qemu-aarch64-{health,zerorng}.log, updated ledgers)
+== 2. host suite from the extracted tree ==
+   OK   host suite: ALL TESTS PASSED
+        (stub backend - the extracted tree has no host liboqs; unit tests
+         incl. test_ent_health + 7 BDD scenarios + plane guards +
+         fail-closed negatives)
+== 3. clean Microkit rebuild (fresh SDK + toolchain) ==
+   OK   rebuild OK: 3887760 bytes
+   (fresh extractions: microkit-sdk.tar.gz + ARM GNU 13.3.Rel1
+    aarch64-none-elf, sha256 7fedf894...)
+== image hash equality ==
+   OK   shipped == rebuilt (9c12646659735222aff145276a1f8700040c0f2a5b1c95e2338649b1d1eb9e2d)
+== 4. QEMU boots + transcript assertions ==
+   OK   boot-rebuilt: 9/9 markers
+        (entropy posted: 65536 B / entropy health: startup OK (KAT match)
+         / entropy health: continuous armed / ML-KEM-768 enc/dec PASS /
+         ML-DSA-44 sign/verify PASS / client registered: period=100ms /
+         rate windows: tick-driven / rx ARP REPLY / DENY_RATE)
+   OK   boot-shipped: 9/9 markers
+   OK   boot-neg-rebuilt: 5/5 fail-closed assertions
+        (stuck source via QEMU rng-random,filename=/dev/zero: fill live,
+         ENTROPY FAIL-CLOSED: startup, vault halts, no oqs selftest,
+         no KEM_ENCAP)
+== VERIFY GREEN == (7 ok, 0 failed)
+
+== suite state on the dev tree (same sources) ==
+- make test (liboqs backend): unit tests incl. test_ent_health (30 checks,
+  mutation per detector) + bdd_qemu 9 scenarios, 0 failed
+- scripts/repack_040.sh: include policy verified (11 non-negotiables
+  present, no bin//obj//viper//tools/ leaks)
+- dev-tree clean rebuild reproduces the shipped image byte-identically
+  (9c126466... = 9c126466...)
+
+== previous release's hash (0.3.0 re-cut, kept for the record) ==
+b107349b50a291fa55ac2d36cde360722e23685aba149e0862e96ae3e87e6e85
+
+== Ocasion 0.4.0 re-cut: the serial plane (2026-12-24, PORT_NOTES §12) ==
+== run of scripts/verify_040_release.sh ==
+
+== 1. extract tarball ==
+   OK   extracted 194 files (245 entries; delta vs the pre-serial cut = the
+        serial plane: mk_serial.c/h, pd_uart_glue.c, pd_serial_virt_glue.c,
+        sddf/drivers/serial/uart + components/serial/virt_tx, the probe
+        cleanup, and the four child-PD up-ring initialisations)
+== 2. host suite from the extracted tree ==
+   OK   host suite: ALL TESTS PASSED
+== 3. clean Microkit rebuild (fresh SDK + toolchain) ==
+   OK   rebuild OK: 3997064 bytes
+== image hash equality ==
+   OK   shipped == rebuilt (3377ed702fdea6ea190435e078bba8b4a6ae2238f2664d5e7c233a27ee973be3)
+== 4. QEMU boots + transcript assertions ==
+   OK   boot-rebuilt: 9/9 markers (the 7 baseline + 2 DRBG health markers;
+        the transcript now rides the sDDF serial plane in every SDK config)
+   OK   boot-shipped: 9/9 markers
+   OK   boot-neg-rebuilt: 5/5 fail-closed assertions
+== VERIFY GREEN == (7 ok, 0 failed)
+
+== tree-state validations that fed this cut ==
+- release config: 9/9 markers + ARP/UDP on the wire (filter-dump) - the §9
+  console-silence finding is CLOSED (CONFIG_AUDIT.txt refreshed)
+- benchmark config: 9/9 markers + wire
+- stuck-source negative boot (release): 5/5 fail-closed assertions
+- scripts/crash_demo.sh: GREEN (4 wire triggers -> 3 restarts -> quarantine,
+  broker ticking after) over the direct serial path
+- make test: ALL TESTS PASSED (bdd_qemu 9 scenarios, 0 failed)
+
+== previous shipped image (0.4.0 pre-serial cut, kept for the record) ==
+9c12646659735222aff145276a1f8700040c0f2a5b1c95e2338649b1d1eb9e2d
+
+== Ocasion 0.5.0 release verification (2026-12-25) ==
+== run of scripts/verify_050_release.sh (PORT_NOTES §3 item 13 / §14) ==
+
+== 1. extract tarball ==
+   OK   extracted 201 files (0.4.0 shipped 182; delta = the net fan-out
+        plane: pd_netcopy_mk.c, pd_nettap_mk.c, the two new ELFs,
+        boot-qemu-aarch64-fanout.log, OC_NO_RNG in run_qemu.sh)
+== 2. host suite from the extracted tree ==
+   OK   host suite: ALL TESTS PASSED (stub backend - the extracted tree has
+        no host liboqs; unit tests + bdd_runner 7/7 + bdd_qemu 10/10 incl.
+        the multi-client fan-out scenario)
+== 3. clean Microkit rebuild (fresh SDK + ARM GNU 13.3.Rel1 extractions) ==
+   OK   rebuild OK: 4172832 bytes
+== image hash equality ==
+   OK   shipped == rebuilt (fd44215c50e662247239d4d51f061b33a5762ccc18871e9a03e70bf2978922a2)
+== 4. QEMU boots + transcript assertions ==
+   OK   boot-rebuilt: 12/12 markers
+        (the 9 baseline markers + copy component up + mirror client armed
+         + mirror #1 - the fan-out plane is asserted in the release recipe)
+   OK   boot-shipped: 12/12 markers
+   OK   boot-neg-rebuilt: 5/5 fail-closed assertions
+        (stuck noise source rng-random,filename=/dev/zero: entropy posted,
+         startup run test fires, vault halts, no oqs selftest, no KEM_ENCAP)
+== VERIFY GREEN == (7 ok, 0 failed)
+
+== suite state on the dev tree (same sources) ==
+- make test (liboqs backend): unit tests + bdd_runner 7/7 + bdd_qemu 10/10
+  (defaults to boot-qemu-aarch64-fanout.log); with the crash transcript:
+  11/11 scenarios
+- make san (ASan/UBSan): ALL TESTS PASSED
+- make microkit-sim: all 13 PDs typecheck on host
+- release + benchmark configs rebuilt; each boot asserted 12/12 markers
+  live (the 9 baseline + the three fan-out markers); the shipped
+  release/benchmark transcripts were re-captured 2026-12-25 after a
+  sandbox recycle left only SIGTERM stubs in
+  boot-qemu-aarch64-{release,benchmark}.log (image hashes unchanged,
+  filter-dump pcaps refreshed)
+- scripts/crash_demo.sh GREEN on the 13-PD image (re-proven post fan-out)
+- environment note: the sandbox recycle dropped the host QEMU library
+  closure; the full 92-deb closure was re-downloaded and re-extracted into
+  deps/qroot, and verify_050's QEMU discovery now smoke-tests the qroot it
+  picks and falls back to the complete closure (LD_LIBRARY_PATH is
+  prepended, never replaced - the libcapstone lesson)
+
+== previous shipped image (0.4.0 re-cut, kept for the record) ==
+3377ed702fdea6ea190435e078bba8b4a6ae2238f2664d5e7c233a27ee973be3

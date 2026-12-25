@@ -1,0 +1,44 @@
+
+== Ocasion 0.5.0 release verification (2026-12-25) ==
+== run of scripts/verify_050_release.sh (PORT_NOTES §3 item 13) ==
+
+== 1. extract tarball ==
+   OK   extracted 201 files (0.4.0 shipped 182; delta = the net fan-out
+        plane: pd_netcopy_mk.c, pd_nettap_mk.c, the two new ELFs,
+        boot-qemu-aarch64-fanout.log, OC_NO_RNG in run_qemu.sh)
+== 2. host suite from the extracted tree ==
+   OK   host suite: ALL TESTS PASSED (stub backend - the extracted tree has
+        no host liboqs; unit tests + bdd_runner 7/7 + bdd_qemu 10/10 incl.
+        the multi-client fan-out scenario)
+== 3. clean Microkit rebuild (fresh SDK + ARM GNU 13.3.Rel1 extractions) ==
+   OK   rebuild OK: 4172832 bytes
+== image hash equality ==
+   OK   shipped == rebuilt (fd44215c50e662247239d4d51f061b33a5762ccc18871e9a03e70bf2978922a2)
+== 4. QEMU boots + transcript assertions ==
+   OK   boot-rebuilt: 12/12 markers
+        (the 9 baseline markers + copy component up + mirror client armed
+         + mirror #1 - the fan-out plane is asserted in the release recipe)
+   OK   boot-shipped: 12/12 markers
+   OK   boot-neg-rebuilt: 5/5 fail-closed assertions
+        (stuck noise source rng-random,filename=/dev/zero: entropy posted,
+         startup run test fires, vault halts, no oqs selftest, no KEM_ENCAP)
+== VERIFY GREEN == (7 ok, 0 failed)
+
+== suite state on the dev tree (same sources) ==
+- make test (liboqs backend): unit tests + bdd_runner 7/7 + bdd_qemu 10/10
+  (defaults to boot-qemu-aarch64-fanout.log); with the crash transcript:
+  11/11 scenarios
+- make san (ASan/UBSan): ALL TESTS PASSED
+- make microkit-sim: all 13 PDs typecheck on host
+- scripts/crash_demo.sh GREEN on the 13-PD image (re-proven post fan-out)
+- release + benchmark configs rebuilt; each boot asserted 12/12 markers
+  live (the 9 baseline + the three fan-out markers). The shipped
+  release/benchmark transcripts were re-captured 2026-12-25 after a
+  sandbox recycle left only SIGTERM stubs in
+  boot-qemu-aarch64-{release,benchmark}.log (image hashes unchanged,
+  filter-dump pcaps refreshed - same 4-packet wire shape).
+- environment note: the sandbox recycle dropped the host QEMU library
+  closure; the full 92-deb closure was re-downloaded and re-extracted into
+  deps/qroot, and verify_050's QEMU discovery now smoke-tests the qroot it
+  picks and falls back to the complete closure (LD_LIBRARY_PATH is
+  prepended, never replaced - the libcapstone lesson)

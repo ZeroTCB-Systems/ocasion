@@ -1,0 +1,326 @@
+
+==== Ocasion 0.5.0 demo ====
+crypto backend: OC_CRYPTO=stub
+PD model: Linux processes (seL4 Microkit port: see port/microkit/)
+
+==== 1. unit tests ====
+=== test_ring ===
+test_ring: PASS (4014 checks, 0 failures)
+=== test_ovm ===
+test_ovm: PASS (20008 checks, 0 failures)
+=== test_policy ===
+test_policy: PASS (41 checks, 0 failures)
+=== test_dp ===
+test_dp: PASS (39 checks, 0 failures)
+=== test_fault ===
+test_fault: PASS (12 checks, 0 failures)
+=== test_crash ===
+test_crash: PASS (14 checks, 0 failures)
+=== test_vault ===
+test_vault: liboqs absent - public-key ops skipped (symmetric tests ran)
+test_vault: PASS (7 checks, 0 failures)
+=== test_ipc_e2e ===
+test_ipc_e2e: PASS (13 checks, 0 failures)
+=== test_ent_health ===
+=== test_ent_health (DRBG hardening: health tests + KAT) ===
+   OK   KAT: embedded vector matches recomputed construction
+   OK   init: PRNG-filled pool passes startup tests
+   OK   random: consecutive outputs differ
+   OK   random: output is not all-zero
+   OK   stats: startup raw blocks counted (>= 128)
+   OK   stats: APT windows checked (startup fill + 2 folds)
+   OK   stats: keystream blocks compared (>= 4)
+   OK   mutation: identical consecutive noise blocks -> halt
+   OK   mutation: halt reason names the repetition test
+   OK   mutation: stuck source (32 identical bytes) -> halt
+   OK   mutation: halt reason names the stuck-source run test
+   OK   mutation: APT window with value over cutoff -> halt
+   OK   mutation: halt reason names the adaptive proportion test
+   OK   ks primitive: first block accepted
+   OK   mutation: repeated keystream block detected
+   OK   ks mutation: both blocks were compared
+   OK   run primitive: varied block passes
+   OK   run primitive: 32 x 0x41 rejected
+   OK   run primitive: 32 x 0x00 rejected
+   OK   rep primitive: first block accepted
+   OK   rep primitive: identical block rejected
+   OK   rep primitive: 1-bit change accepted
+   OK   APT primitive: uniform PRNG window passes (window checked)
+   OK   ks carry: feed 1/3 (21 B)
+   OK   ks carry: feed 2/3 completes block #1
+   OK   ks carry: feed 3/3 (31 B ride in carry)
+   OK   ks carry: exactly 1 block compared for 63 B
+   OK   steady: 25600 B drawn, continuous tests silent
+   OK   starve: scratch allocated
+   OK   starve: 1 MiB continuation budget enforced
+=== 30 checks, 0 failed ===
+=== bdd_runner ===
+-- tests/spec/baseline.spec
+   Ocasion baseline policy enforcement (deny-by-default)
+   [PASS] apps cannot inject raw frames directly
+   [PASS] vault exposes only the approved crypto ops
+   [PASS] frame length bound is enforced
+   [PASS] udp delivery is filtered by destination port
+   [PASS] rate limits block floods
+   [PASS] every sim fixture frame is structurally valid
+   [PASS] vault shared secrets stay trapped (roundtrip)
+-- tests/spec/baseline.spec: 7 scenarios, 0 failed
+=== bdd_qemu (host/target differential vs shipped transcripts) ===
+-- qemu transcript: port/microkit/boot-qemu-aarch64-fanout.log
+   [PASS] apps cannot inject raw frames directly
+   [PASS] vault exposes only the approved crypto ops
+   [PASS] frame length bound is enforced
+   [PASS] udp delivery is filtered by destination port
+   [PASS] rate limits block floods
+   [PASS] every sim fixture frame is structurally valid
+   [PASS] vault shared secrets stay trapped (roundtrip)
+   (info) ticks=16 max_drift=1ms denies=35 burst=230
+   [PASS] image plane guards (entropy + timer + boot)
+   (info) netcopy: netin=1 tap=1 drops=0, netin rx seq=1, tap mirrors=1
+   [PASS] multi-client NIC fan-out (netcopy + nettap)
+   [PASS] entropy fail-closed (negative transcript)
+-- negative transcript: port/microkit/boot-qemu-aarch64-norng.log
+-- qemu differential: 10 scenarios, 0 failed
+ALL TRANSCRIPT SCENARIOS PASSED
+ALL TESTS PASSED
+
+==== 2. live system (monitor + 5 PDs, policy gate, frames, vault) ====
+[        0ms][monitor  ] policy loaded: 14 rules (deny-by-default)
+[        1ms][monitor  ] spawned policy (pid 5839)
+[        1ms][monitor  ] spawned vault (pid 5840)
+[        1ms][monitor  ] spawned netin (pid 5841)
+[        1ms][monitor  ] spawned dataplane (pid 5842)
+[        1ms][monitor  ] spawned appd (pid 5843)
+[       95ms][monitor  ] DENY_NOPOLICY netin->dataplane FRAME_IN len=1942 (no rule 0)
+[      844ms][monitor  ] appd reports demo complete; initiating shutdown
+[     2857ms][monitor  ] ==== stats ====
+[     2857ms][monitor  ] policy: allow=20456 deny=0 rate=33 nopolicy=1
+[     2857ms][monitor  ] ipc: forwarded=20290 dropped=200 spoofed=0 audit_records=34
+[     2857ms][monitor  ] ring policy: up dropped=0 down dropped=1
+[     2857ms][monitor  ] ring vault: up dropped=0 down dropped=0
+[     2857ms][monitor  ] ring netin: up dropped=7 down dropped=0
+[     2857ms][monitor  ] ring dataplane: up dropped=1 down dropped=12
+[     2857ms][monitor  ] ring appd: up dropped=1 down dropped=154
+[     2857ms][monitor  ] shutdown complete
+---- per-PD logs (netin, dataplane, appd, vault, policy) ----
+[      300ms][appd     ] vault demo: public key fetch
+[      300ms][appd     ] PK_GET: no crypto backend
+[      300ms][appd     ] bench: 20000 PING round-trips appd->monitor (policy-checked)
+[      440ms][appd     ] bench: 20000 round-trips in 140 ms -> 142857 msgs/s
+[      440ms][appd     ] echo self-test: ECHO_REQ appd->appd via monitor+policy
+[      441ms][appd     ] echo roundtrip: PASS (12B)
+[      441ms][appd     ] policy query: may appd send FRAME_IN to netin?
+[      441ms][appd     ] verdict=DENY -> PASS
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[      841ms][appd     ] UDP_DELIVER port 5000->7777: 'hello ocasion' (13B)
+[        0ms][dataplane] serving UDP dport 7777 (zero-copy in-place parse)
+[       62ms][dataplane] drop frame: proto=6 dport=22 (not served)
+[      124ms][dataplane] drop frame: proto=17 dport=9999 (not served)
+[      842ms][dataplane] exit: in=188 delivered=186 egress=32 dropped=2
+[        0ms][netin    ] sim mode: injecting canned frames
+[       31ms][netin    ] inject[0]: udp 10.0.0.9:5000 -> 10.0.0.1:7777 payload='hello ocasion'
+[       62ms][netin    ] inject[1]: tcp dport=22 (ssh - should be DENIED by policy)
+[       93ms][netin    ] inject[2]: udp len 1942 > 1514 (should be DENIED by len bound)
+[      124ms][netin    ] inject[3]: udp dport=9999 (ALLOW by policy, dropped by dataplane filter)
+[      186ms][netin    ] rate burst: 230 frames vs rule rate 200/s
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[      842ms][netin    ] sim-sink: frame out 54 bytes udp dport=5000
+[        0ms][policy   ] rules loaded (14 rules); audit file audit-demo5811.log
+[      843ms][policy   ] exit: audited=33 queries=1
+[        0ms][vault    ] backend=stub keys=0 (sk never leaves this process)
+[      842ms][vault    ] exit: ops=1 rejects=0
+---- audit trail (first 12) ----
+95	netin -> dataplane FRAME_IN len=1942 verdict=DENY_NOPOLICY rule=0 seq=3
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=202
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=203
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=204
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=205
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=206
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=207
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=208
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=209
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=210
+190	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=211
+191	netin -> dataplane FRAME_IN len=55 verdict=DENY_RATE rule=8 seq=212
+
+==== 3. fault injection: vault_busy fires once, then succeeds ====
+[     2871ms][monitor  ] ==== stats ====
+[     2871ms][monitor  ] policy: allow=20438 deny=0 rate=33 nopolicy=1
+[     2871ms][monitor  ] ipc: forwarded=20272 dropped=200 spoofed=0 audit_records=34
+[        0ms][appd     ] started (pid 5862, run fault5811)
+[      322ms][appd     ] vault BUSY (fault injected) - retrying
+[        0ms][dataplane] started (pid 5861, run fault5811)
+
+==== 4. fuzz smoke (standalone mutation fuzzer) ====
+standalone_fuzz[dp]: 4000 iters, 0 violations, 4 seeds
+standalone_fuzz[ovm]: 4000 iters, 0 violations, 4 seeds
+standalone_fuzz[policy]: 4000 iters, 0 violations, 3 seeds
+
+==== 5. seL4 Microkit port (host typecheck without SDK) ====
+== Microkit port: host typecheck against fake_microkit.h ==
+port/microkit/pd_broker_mk.c: In function ‘init’:
+port/microkit/pd_broker_mk.c:178:22: warning: unused variable ‘r’ [-Wunused-variable]
+  178 |     microkit_msginfo r = microkit_ppcall(MK_CH_TIMER,
+      |                      ^
+port/microkit/pd_broker_mk.c: In function ‘route_appd_up’:
+port/microkit/pd_broker_mk.c:261:107: warning: pointer targets in passing argument 1 of ‘oc_log_emit’ differ in signedness [-Wpointer-sign]
+  261 |         if (h.op == OC_OP_LOG) { pay[len < OC_MAX_PAYLOAD ? len : OC_MAX_PAYLOAD - 1] = '\0'; oc_log_emit(pay); continue; }  /* serial relay */
+      |                                                                                                           ^~~
+      |                                                                                                           |
+      |                                                                                                           uint8_t * {aka unsigned char *}
+In file included from port/microkit/pd_broker_mk.c:22:
+port/microkit/mk_serial.h:37:30: note: expected ‘const char *’ but argument is of type ‘uint8_t *’ {aka ‘unsigned char *’}
+   37 | void oc_log_emit(const char *s);
+      |                  ~~~~~~~~~~~~^
+port/microkit/pd_broker_mk.c: In function ‘route_netin_up’:
+port/microkit/pd_broker_mk.c:277:107: warning: pointer targets in passing argument 1 of ‘oc_log_emit’ differ in signedness [-Wpointer-sign]
+  277 |         if (h.op == OC_OP_LOG) { pay[len < OC_MAX_PAYLOAD ? len : OC_MAX_PAYLOAD - 1] = '\0'; oc_log_emit(pay); continue; }  /* serial relay */
+      |                                                                                                           ^~~
+      |                                                                                                           |
+      |                                                                                                           uint8_t * {aka unsigned char *}
+port/microkit/mk_serial.h:37:30: note: expected ‘const char *’ but argument is of type ‘uint8_t *’ {aka ‘unsigned char *’}
+   37 | void oc_log_emit(const char *s);
+      |                  ~~~~~~~~~~~~^
+port/microkit/pd_broker_mk.c: In function ‘route_dp_up’:
+port/microkit/pd_broker_mk.c:294:107: warning: pointer targets in passing argument 1 of ‘oc_log_emit’ differ in signedness [-Wpointer-sign]
+  294 |         if (h.op == OC_OP_LOG) { pay[len < OC_MAX_PAYLOAD ? len : OC_MAX_PAYLOAD - 1] = '\0'; oc_log_emit(pay); continue; }  /* serial relay */
+      |                                                                                                           ^~~
+      |                                                                                                           |
+      |                                                                                                           uint8_t * {aka unsigned char *}
+port/microkit/mk_serial.h:37:30: note: expected ‘const char *’ but argument is of type ‘uint8_t *’ {aka ‘unsigned char *’}
+   37 | void oc_log_emit(const char *s);
+      |                  ~~~~~~~~~~~~^
+port/microkit/pd_broker_mk.c: In function ‘route_vault_up’:
+port/microkit/pd_broker_mk.c:317:107: warning: pointer targets in passing argument 1 of ‘oc_log_emit’ differ in signedness [-Wpointer-sign]
+  317 |         if (h.op == OC_OP_LOG) { pay[len < OC_MAX_PAYLOAD ? len : OC_MAX_PAYLOAD - 1] = '\0'; oc_log_emit(pay); continue; }  /* serial relay */
+      |                                                                                                           ^~~
+      |                                                                                                           |
+      |                                                                                                           uint8_t * {aka unsigned char *}
+port/microkit/mk_serial.h:37:30: note: expected ‘const char *’ but argument is of type ‘uint8_t *’ {aka ‘unsigned char *’}
+   37 | void oc_log_emit(const char *s);
+      |                  ~~~~~~~~~~~~^
+port/microkit/pd_broker_mk.c: In function ‘timer_tick’:
+port/microkit/pd_broker_mk.c:330:22: warning: unused variable ‘r’ [-Wunused-variable]
+  330 |     microkit_msginfo r = microkit_ppcall(MK_CH_TIMER,
+      |                      ^
+typecheck OK: pd_broker_mk
+port/microkit/pd_vault_mk.c: In function ‘vault_selftest’:
+port/microkit/pd_vault_mk.c:70:28: warning: passing argument 1 of ‘occ_kem_encaps’ discards ‘const’ qualifier from pointer target type [-Wdiscarded-qualifiers]
+   70 |         if (occ_kem_encaps(&v->c, v->kem_pk, ct, ss1)) break;
+      |                            ^~~~~
+In file included from ./src/pd/vault_ops.h:12,
+                 from port/microkit/pd_vault_mk.c:26:
+./src/pd/../crypto/oc_crypto.h:34:32: note: expected ‘oc_crypto *’ but argument is of type ‘const oc_crypto *’
+   34 | int occ_kem_encaps (oc_crypto *c, const uint8_t *pk, uint8_t *ct, uint8_t *ss);
+      |                     ~~~~~~~~~~~^
+port/microkit/pd_vault_mk.c:71:28: warning: passing argument 1 of ‘occ_kem_decaps’ discards ‘const’ qualifier from pointer target type [-Wdiscarded-qualifiers]
+   71 |         if (occ_kem_decaps(&v->c, v->kem_sk, ct, ss2)) break;
+      |                            ^~~~~
+./src/pd/../crypto/oc_crypto.h:35:32: note: expected ‘oc_crypto *’ but argument is of type ‘const oc_crypto *’
+   35 | int occ_kem_decaps (oc_crypto *c, const uint8_t *sk, const uint8_t *ct, uint8_t *ss);
+      |                     ~~~~~~~~~~~^
+port/microkit/pd_vault_mk.c:79:22: warning: passing argument 1 of ‘occ_sign’ discards ‘const’ qualifier from pointer target type [-Wdiscarded-qualifiers]
+   79 |         if (occ_sign(&v->c, v->sig_sk, msg, sizeof msg, sig)) break;
+      |                      ^~~~~
+./src/pd/../crypto/oc_crypto.h:37:32: note: expected ‘oc_crypto *’ but argument is of type ‘const oc_crypto *’
+   37 | int occ_sign       (oc_crypto *c, const uint8_t *sk, const uint8_t *m, size_t n, uint8_t *sig);
+      |                     ~~~~~~~~~~~^
+port/microkit/pd_vault_mk.c:80:24: warning: passing argument 1 of ‘occ_verify’ discards ‘const’ qualifier from pointer target type [-Wdiscarded-qualifiers]
+   80 |         if (occ_verify(&v->c, v->sig_pk, msg, sizeof msg, sig) != 1) break;
+      |                        ^~~~~
+./src/pd/../crypto/oc_crypto.h:39:32: note: expected ‘oc_crypto *’ but argument is of type ‘const oc_crypto *’
+   39 | int occ_verify     (oc_crypto *c, const uint8_t *pk, const uint8_t *m, size_t n, const uint8_t *sig);
+      |                     ~~~~~~~~~~~^
+port/microkit/pd_vault_mk.c:83:24: warning: passing argument 1 of ‘occ_verify’ discards ‘const’ qualifier from pointer target type [-Wdiscarded-qualifiers]
+   83 |         if (occ_verify(&v->c, v->sig_pk, msg2, sizeof msg2, sig) != 0) break;
+      |                        ^~~~~
+./src/pd/../crypto/oc_crypto.h:39:32: note: expected ‘oc_crypto *’ but argument is of type ‘const oc_crypto *’
+   39 | int occ_verify     (oc_crypto *c, const uint8_t *pk, const uint8_t *m, size_t n, const uint8_t *sig);
+      |                     ~~~~~~~~~~~^
+typecheck OK: pd_vault_mk
+In file included from port/microkit/pd_netin_mk.c:45:
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_queue_full_free’:
+port/microkit/sddf/include/sddf/network/queue.h:110:50: warning: comparison of integer expressions of different signedness: ‘int’ and ‘uint32_t’ {aka ‘unsigned int’} [-Wsign-compare]
+  110 |     return queue->free->tail - queue->free->head == queue->capacity;
+      |                                                  ^~
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_queue_full_active’:
+port/microkit/sddf/include/sddf/network/queue.h:122:54: warning: comparison of integer expressions of different signedness: ‘int’ and ‘uint32_t’ {aka ‘unsigned int’} [-Wsign-compare]
+  122 |     return queue->active->tail - queue->active->head == queue->capacity;
+      |                                                      ^~
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_buffers_init’:
+port/microkit/sddf/include/sddf/network/queue.h:252:9: warning: missing initializer for field ‘oid’ of ‘net_buff_desc_t’ {aka ‘struct net_buff_desc’} [-Wmissing-field-initializers]
+  252 |         };
+      |         ^
+port/microkit/sddf/include/sddf/network/queue.h:42:13: note: ‘oid’ declared here
+   42 |     uint8_t oid : 6;
+      |             ^~~
+typecheck OK: pd_netin_mk
+typecheck OK: pd_dataplane_mk
+typecheck OK: pd_appd_mk
+typecheck OK: pd_timer_driver_mk
+typecheck OK: pd_timer_server_mk
+typecheck OK: pd_rng_driver_mk
+In file included from port/microkit/pd_netcopy_mk.c:43:
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_queue_full_free’:
+port/microkit/sddf/include/sddf/network/queue.h:110:50: warning: comparison of integer expressions of different signedness: ‘int’ and ‘uint32_t’ {aka ‘unsigned int’} [-Wsign-compare]
+  110 |     return queue->free->tail - queue->free->head == queue->capacity;
+      |                                                  ^~
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_queue_full_active’:
+port/microkit/sddf/include/sddf/network/queue.h:122:54: warning: comparison of integer expressions of different signedness: ‘int’ and ‘uint32_t’ {aka ‘unsigned int’} [-Wsign-compare]
+  122 |     return queue->active->tail - queue->active->head == queue->capacity;
+      |                                                      ^~
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_buffers_init’:
+port/microkit/sddf/include/sddf/network/queue.h:252:9: warning: missing initializer for field ‘oid’ of ‘net_buff_desc_t’ {aka ‘struct net_buff_desc’} [-Wmissing-field-initializers]
+  252 |         };
+      |         ^
+port/microkit/sddf/include/sddf/network/queue.h:42:13: note: ‘oid’ declared here
+   42 |     uint8_t oid : 6;
+      |             ^~~
+typecheck OK: pd_netcopy_mk
+In file included from port/microkit/pd_nettap_mk.c:25:
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_queue_full_free’:
+port/microkit/sddf/include/sddf/network/queue.h:110:50: warning: comparison of integer expressions of different signedness: ‘int’ and ‘uint32_t’ {aka ‘unsigned int’} [-Wsign-compare]
+  110 |     return queue->free->tail - queue->free->head == queue->capacity;
+      |                                                  ^~
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_queue_full_active’:
+port/microkit/sddf/include/sddf/network/queue.h:122:54: warning: comparison of integer expressions of different signedness: ‘int’ and ‘uint32_t’ {aka ‘unsigned int’} [-Wsign-compare]
+  122 |     return queue->active->tail - queue->active->head == queue->capacity;
+      |                                                      ^~
+port/microkit/sddf/include/sddf/network/queue.h: In function ‘net_buffers_init’:
+port/microkit/sddf/include/sddf/network/queue.h:252:9: warning: missing initializer for field ‘oid’ of ‘net_buff_desc_t’ {aka ‘struct net_buff_desc’} [-Wmissing-field-initializers]
+  252 |         };
+      |         ^
+port/microkit/sddf/include/sddf/network/queue.h:42:13: note: ‘oid’ declared here
+   42 |     uint8_t oid : 6;
+      |             ^~~
+typecheck OK: pd_nettap_mk
+typecheck OK: mk_entropy
+microkit-sim: all port PDs typecheck on host (no SDK present)
+
+==== demo complete - all stages passed ====
